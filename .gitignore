@@ -1,3 +1,5 @@
 *.vcd
 *.vvp
 .DS_Store
+/simulator/
+/Run Simulator.command
