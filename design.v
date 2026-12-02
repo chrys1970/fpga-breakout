@@ -376,6 +376,11 @@ always @(posedge clk or negedge reset) begin
         if (paddle_hit) begin
             loc_x <= next_x;
             m_y <= 1;
+
+            if (next_x == paddle_loc)
+                m_x <= 0;
+            else if (next_x == paddle_loc + 2)
+                m_x <= 1;
         end
         else if (hit) begin
             if (loc_y < 2 || !brick_loc[(7 - loc_y) * 8 + next_x]) // safely move horizontally
