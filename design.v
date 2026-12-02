@@ -400,6 +400,12 @@ module ball(loc_x, loc_y, paddle_loc, clk, reset, next_x, next_y, hit,
             if (paddle_hit) begin
                 loc_x <= next_x;
                 m_y <= 1;
+
+                // different directions for different paddle loc
+                if (next_x == paddle_loc)
+                    m_x <= 0;
+                else if (next_x == paddle_loc + 2)
+                    m_x <= 1;
             end
             else if (hit) begin
                 if (loc_y < 2 || !brick_loc[(7 - loc_y) * 8 + next_x])
