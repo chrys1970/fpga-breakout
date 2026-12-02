@@ -104,13 +104,15 @@ module breakout(clk, reset, matrix_x, matrix_y, lbtn, rbtn, mode_btn, pause_btn,
         .lcd_rw(lcd_rw),
         .lcd_en(lcd_en),
         .lcd_rst(lcd_rst),
-        .game_over(game_over)
+        .game_over(game_over),
+        .win(empty)
     );
 
 endmodule
 
 
 module game_clock(clk, clkout, reset, pause_btn, empty, restart, game_tick);
+
     input clk, reset;
     output reg clkout;
 
@@ -120,38 +122,43 @@ module game_clock(clk, clkout, reset, pause_btn, empty, restart, game_tick);
     reg paused, prev_pause;
     output game_tick;
 
-    assign game_tick = !paused && !empty && !restart && !(pause_btn && !prev_pause) 
+    assign game_tick = !paused && !empty && !restart && !(pause_btn && !prev_pause)
                     && !clkout && (count == 10'd999); // clock enable signal
 
     always @(posedge clk or negedge reset) begin
-    if (!reset) begin
-        count <= 0;
-        clkout <= 0;
-        paused <= 0;
-        prev_pause <= 0;
-    end
-    else begin
-        prev_pause <= pause_btn;
-
-        if (restart) begin
+        // physical reset
+        if (!reset) begin
             count <= 0;
             clkout <= 0;
             paused <= 0;
+            prev_pause <= 0;
         end
+        else begin
+            prev_pause <= pause_btn;
 
-        else if (pause_btn && !prev_pause)
-            paused <= ~paused;
-
-        else if (!paused && !empty) begin
-            if (count == 10'd999) begin
+            // mode switch
+            if (restart) begin
                 count <= 0;
-                clkout <= ~clkout;
+                clkout <= 0;
+                paused <= 0;
             end
-            else count <= count + 1;
+
+            else if (pause_btn && !prev_pause)
+                paused <= ~paused;
+
+            // clock div
+            else if (!paused && !empty) begin
+                if (count == 10'd999) begin
+                    count <= 0;
+                    clkout <= ~clkout;
+                end
+                else count <= count + 1;
+            end
         end
     end
-    end
+
 endmodule
+
 
 // seven segment display
 module seven_segment(digit, disp);
@@ -178,21 +185,23 @@ module seven_segment(digit, disp);
 endmodule
 
 
-// display mode as text in lcdm
-module lcdm(mode, clk, reset, lcd_db, lcd_rs, lcd_rw, lcd_en, lcd_rst, game_over);
+// display mode and game result as text in lcdm
+module lcdm(mode, clk, reset, lcd_db, lcd_rs, lcd_rw,
+            lcd_en, lcd_rst, game_over, win);
 
     input [1:0] mode;
-    input clk, reset, game_over;
+    input clk, reset, game_over, win;
     output reg [7:0] lcd_db;
     output reg lcd_en, lcd_rst;
     output lcd_rs, lcd_rw;
 
     reg [3:0] data_index;
-    reg [1:0] prev_mode;
+    reg [2:0] prev_mode;
     wire [7:0] data;
-    wire [1:0] lcd_mode;
+    wire [2:0] lcd_mode;
 
-    assign lcd_mode = game_over ? 2'b11 : mode;
+    assign lcd_mode = win ? 3'd4 :
+                      game_over ? 3'd3 : {1'b0, mode};
 
     assign lcd_rs = 1;
     assign lcd_rw = 0;
@@ -204,13 +213,14 @@ module lcdm(mode, clk, reset, lcd_db, lcd_rs, lcd_rw, lcd_en, lcd_rst, game_over
     );
 
     always @(posedge clk or negedge reset) begin
-        if (!reset) begin // physical reset button
+        if (!reset) begin // physical reset
             data_index <= 0;
             prev_mode <= 0;
             lcd_db <= 0;
             lcd_en <= 0;
             lcd_rst <= 1;
         end
+        // text needs change
         else if (lcd_mode != prev_mode && !lcd_en) begin
             prev_mode <= lcd_mode;
             data_index <= 0;
@@ -218,6 +228,7 @@ module lcdm(mode, clk, reset, lcd_db, lcd_rs, lcd_rw, lcd_en, lcd_rst, game_over
         end
         else if (lcd_rst)
             lcd_rst <= 0;
+        // transmit characters
         else if (data_index < 9) begin
             if (!lcd_en) begin
                 lcd_db <= data;
@@ -236,7 +247,7 @@ endmodule
 // lcdm lookup table
 module lcdm_table(mode, data_index, data);
 
-    input [1:0] mode;
+    input [2:0] mode;
     input [3:0] data_index;
     output reg [7:0] data;
 
@@ -289,6 +300,17 @@ module lcdm_table(mode, data_index, data);
                     default: data = 8'h5F;
                 endcase
             end
+
+            4: begin // WIN!
+                case (data_index)
+                    0: data = 8'h37; // W
+                    1: data = 8'h29; // I
+                    2: data = 8'h2E; // N
+                    3: data = 8'h01; // !
+                    default: data = 8'h5F;
+                endcase
+            end
+
         endcase
     end
 
@@ -296,7 +318,9 @@ endmodule
 
 
 // takes location and paints onto matrix w/ row scanning
-module display(loc_x, loc_y, matrix_x, matrix_y, pad_loc, clk, reset, brick_loc, mode_loc, game_clk);
+module display(loc_x, loc_y, matrix_x, matrix_y, pad_loc,
+               clk, reset, brick_loc, mode_loc, game_clk);
+
     input clk, reset, game_clk;
     input [2:0] loc_x, loc_y, pad_loc;
     input [47:0] brick_loc;
@@ -306,7 +330,7 @@ module display(loc_x, loc_y, matrix_x, matrix_y, pad_loc, clk, reset, brick_loc,
     reg [2:0] scan;
     wire [47:0] visible_bricks;
 
-    assign visible_bricks = game_clk ? brick_loc : 
+    assign visible_bricks = game_clk ? brick_loc :
                             brick_loc & ~{24'b0, mode_loc}; // flashing bombs
 
     always @(posedge clk or negedge reset) begin
@@ -328,7 +352,7 @@ module display(loc_x, loc_y, matrix_x, matrix_y, pad_loc, clk, reset, brick_loc,
 
         // ball
         if (scan == loc_y)
-            matrix_x = matrix_x | (8'b00000001 << loc_x); 
+            matrix_x = matrix_x | (8'b00000001 << loc_x);
             // preserves any LED alr turned on
     end
 
@@ -336,64 +360,60 @@ endmodule
 
 
 // where is the ball?
-module ball(loc_x, loc_y, paddle_loc, clk, reset, next_x, next_y, hit, 
+module ball(loc_x, loc_y, paddle_loc, clk, reset, next_x, next_y, hit,
             game_tick, restart, paddle_hit, brick_loc);
 
-input clk, reset, hit, game_tick, restart;
-input [2:0] paddle_loc;
-input [47:0] brick_loc;
-output reg [2:0] loc_x, loc_y;
-reg m_x, m_y;
-output [2:0] next_x, next_y;
-output paddle_hit;
+    input clk, reset, hit, game_tick, restart;
+    input [2:0] paddle_loc;
+    input [47:0] brick_loc;
+    output reg [2:0] loc_x, loc_y;
+    reg m_x, m_y;
+    output [2:0] next_x, next_y;
+    output paddle_hit;
 
-// without paddles or bricks
-assign next_x = (loc_x == 7) ? 3'd6 : // bounce back from wall
-                (loc_x == 0) ? 3'd1 :
-                m_x ? loc_x + 1 : loc_x - 1;
+    // without paddles or bricks
+    assign next_x = (loc_x == 7) ? 3'd6 : // bounce back from wall
+                    (loc_x == 0) ? 3'd1 :
+                    m_x ? loc_x + 1 : loc_x - 1;
 
-assign next_y = (loc_y == 7) ? 3'd6 : // bounce back from ceiling
-                (loc_y == 0) ? 3'd1 :
-                m_y ? loc_y + 1 : loc_y - 1;
+    assign next_y = (loc_y == 7) ? 3'd6 : // bounce back from ceiling
+                    (loc_y == 0) ? 3'd1 :
+                    m_y ? loc_y + 1 : loc_y - 1;
 
-assign paddle_hit = (next_y == 0 &&
-                     next_x >= paddle_loc &&
-                     next_x <= paddle_loc + 2);
+    assign paddle_hit = (next_y == 0 &&
+                         next_x >= paddle_loc &&
+                         next_x <= paddle_loc + 2);
 
-always @(posedge clk or negedge reset) begin
+    always @(posedge clk or negedge reset) begin
 
-    // reset or mode change
-    if (!reset || restart) begin
-        loc_x <= 0;
-        loc_y <= 3'd4;
-        m_x <= 1;
-        m_y <= 0;
-    end
-    else if (game_tick) begin
-        m_x <= (next_x > loc_x);
-
-        // collision
-        if (paddle_hit) begin
-            loc_x <= next_x;
-            m_y <= 1;
-
-            if (next_x == paddle_loc)
-                m_x <= 0;
-            else if (next_x == paddle_loc + 2)
-                m_x <= 1;
+        // reset or mode change
+        if (!reset || restart) begin
+            loc_x <= 0;
+            loc_y <= 3'd4;
+            m_x <= 1;
+            m_y <= 0;
         end
-        else if (hit) begin
-            if (loc_y < 2 || !brick_loc[(7 - loc_y) * 8 + next_x]) // safely move horizontally
+        else if (game_tick) begin
+            m_x <= (next_x > loc_x);
+
+            // collision
+            if (paddle_hit) begin
                 loc_x <= next_x;
-            m_y <= (next_y < loc_y);
-        end
-        else begin
-            loc_x <= next_x;
-            loc_y <= next_y;
-            m_y <= (next_y > loc_y);
+                m_y <= 1;
+            end
+            else if (hit) begin
+                if (loc_y < 2 || !brick_loc[(7 - loc_y) * 8 + next_x])
+                    loc_x <= next_x; // safely move horizontally
+                m_y <= (next_y < loc_y);
+            end
+            else begin
+                loc_x <= next_x;
+                loc_y <= next_y;
+                m_y <= (next_y > loc_y);
+            end
         end
     end
-end
+
 endmodule
 
 
@@ -423,7 +443,7 @@ module paddle(lbtn, rbtn, loc, clk, reset, game_tick, restart);
             pend_l <= 0;
             pend_r <= 0;
         end
-        else begin
+        else begin // remember short button presses
             if (lbtn) pend_l <= 1;
             if (rbtn) pend_r <= 1;
         end
@@ -431,31 +451,35 @@ module paddle(lbtn, rbtn, loc, clk, reset, game_tick, restart);
 
 endmodule
 
+
 // LFSR for rand() implementation
 module lfsr(out, reset, clk);
 
-input reset, clk;
-parameter [7:0] seed = 8'b00101010;
-output reg [7:0] out;
+    input reset, clk;
+    parameter [7:0] seed = 8'b00101010;
+    output reg [7:0] out;
 
-always @(posedge clk or negedge reset) begin
-    if (!reset) out <= seed;
-    else begin
-    out[0] <= out[7];
-    out[1] <= out[0] ^ out[7];
-    out[2] <= out[1];
-    out[3] <= out[2];
-    out[4] <= out[3] ^ out[7];
-    out[5] <= out[4] ^ out[7];
-    out[6] <= out[5] ^ out[7];
-    out[7] <= out[6];
+    always @(posedge clk or negedge reset) begin
+        if (!reset) out <= seed;
+        else begin
+            out[0] <= out[7];
+            out[1] <= out[0] ^ out[7];
+            out[2] <= out[1];
+            out[3] <= out[2];
+            out[4] <= out[3] ^ out[7];
+            out[5] <= out[4] ^ out[7];
+            out[6] <= out[5] ^ out[7];
+            out[7] <= out[6];
+        end
     end
-end
+
 endmodule
 
+
 // brick module
-module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y, 
-            empty, progress, hit, game_clk, game_tick, restart, paddle_hit);
+module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y,
+             empty, progress, hit, game_clk, game_tick, restart, paddle_hit);
+
     input mode_btn, clk, reset;
     input game_clk, game_tick, paddle_hit;
     input [2:0] ball_x, ball_y;
@@ -484,8 +508,10 @@ module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y,
 
     output empty;
     assign empty = (brick_loc == 48'b0); // end condition
+
     output hit;
     assign hit = (ball_y > 1) && brick_loc[index];
+
     output reg [6:0] progress;
     reg [5:0] remaining;
     integer i;
@@ -500,15 +526,16 @@ module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y,
     end
 
     always @(posedge clk or negedge reset) begin
-        if(!reset) begin
+        if (!reset) begin
             prev_btn <= 0;
             brick_loc[23:0] <= {24{1'b1}};
             brick_loc[47:24] <= 0;
             bomb_loc <= (24'b1 << 2) |
                         (24'b1 << 13) |
-                        (24'b1 << 17); // two modes, bombs and infection
+                        (24'b1 << 17);
         end
 
+        // game modes
         else begin
             prev_btn <= mode_btn;
 
@@ -528,24 +555,30 @@ module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y,
                     brick_loc[index] <= 0;
 
                     if (mode == S1 && ball_y >= 5 && mode_loc[index]) begin: bomb
+
                         bomb_loc[index] <= 0;
+
                         if (ball_y < 7) begin // top
                             brick_loc[index - 8] <= 0;
                             bomb_loc[index - 8] <= 0;
                         end
+
                         if (ball_x < 7) begin // right
                             brick_loc[index + 1] <= 0;
                             bomb_loc[index + 1] <= 0;
                         end
+
                         if (ball_x > 0) begin // left
                             brick_loc[index - 1] <= 0;
                             bomb_loc[index - 1] <= 0;
                         end
+
                         if (ball_y > 2) begin // bottom
                             brick_loc[index + 8] <= 0;
                             if (ball_y > 5)
                                 bomb_loc[index + 8] <= 0;
                         end
+
                     end
                 end
 
@@ -560,17 +593,24 @@ module brick(mode_btn, clk, reset, mode, brick_loc, mode_loc, ball_x, ball_y,
                         col = random_bits[2:0] + c;
                         lowest = -1;
 
-                        for (row = 0; row < 6; row = row + 1) begin // find lowest brick
+                        // find lowest brick
+                        for (row = 0; row < 6; row = row + 1) begin
                             if (brick_loc[row * 8 + col])
                                 lowest = row * 8 + col;
                         end
 
                         if (!infected && lowest >= 0 && lowest < 40) begin
-                            brick_loc[lowest + 8] <= 1; // downward
+
+                            // downward
+                            brick_loc[lowest + 8] <= 1;
+
+                            // downward left
                             if (col > 0 && brick_loc[lowest - 1])
-                                brick_loc[lowest + 7] <= 1; // downward left
+                                brick_loc[lowest + 7] <= 1;
+
+                            // downward right
                             if (col < 7 && brick_loc[lowest + 1])
-                                brick_loc[lowest + 9] <= 1; // downward right
+                                brick_loc[lowest + 9] <= 1;
 
                             infected = 1;
                         end
